@@ -149,6 +149,35 @@ object NativeApi {
             .optJSONObject("user")
             ?: throw Exception("Сервер не вернул профиль")
 
+    suspend fun updateProfile(
+        token: String,
+        username: String,
+        firstName: String,
+        lastName: String
+    ): JSONObject = request(
+        "/api/user/update",
+        "PUT",
+        JSONObject()
+            .put("username", username.trim())
+            .put("first_name", firstName.trim())
+            .put("last_name", lastName.trim()),
+        token
+    )
+
+    suspend fun deleteMessage(
+        token: String,
+        messageId: Int,
+        forEveryone: Boolean
+    ): JSONObject = request(
+        "/api/messages/$messageId?mode=${if (forEveryone) "all" else "me"}",
+        "DELETE",
+        authToken = token
+    )
+
+    suspend fun loadCallHistory(token: String): JSONArray =
+        request("/api/calls/history", authToken = token)
+            .optJSONArray("calls") ?: JSONArray()
+
     suspend fun googleSignIn(idToken: String, nonce: String) =
         request("/api/auth/google", "POST",
             JSONObject()

@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.revox.messenger.ui.theme.RevOxColors
+import org.json.JSONObject
 
 private val IconColor = Color(0xFFE8E8EA)
 private val CallRed = Color(0xFFE5484D)
@@ -148,16 +151,32 @@ private fun RevOxIcon(
 }
 
 @Composable
-fun CallsScreen(onNewCall: () -> Unit) {
+fun CallsScreen(token: String, onNewCall: () -> Unit) {
     var selectedFilter by remember { mutableStateOf("Все") }
+    var calls by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var loading by remember { mutableStateOf(true) }
+    var historyError by remember { mutableStateOf("") }
+
+    LaunchedEffect(token) {
+        try {
+            val result = NativeApi.loadCallHistory(token)
+            calls = (0 until result.length()).mapNotNull { result.optJSONObject(it) }
+        } catch (e: Exception) {
+            historyError = e.message ?: "Не удалось загрузить историю"
+        } finally {
+            loading = false
+        }
+    }
+
+    val visibleCalls = calls.filter {
+        selectedFilter == "Все" ||
+            (selectedFilter == "Пропущенные" && it.optString("status") == "missed")
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(RevOxColors.Background)
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(top = 18.dp, bottom = 112.dp)
+        modifier = Modifier.fillMaxSize().background(RevOxColors.Background)
+            .statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 112.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -169,12 +188,8 @@ fun CallsScreen(onNewCall: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text("Аудио и видео", color = RevOxColors.Secondary, fontSize = 13.sp)
             }
-
-            Surface(
-                onClick = onNewCall,
-                shape = CircleShape,
-                color = RevOxColors.SurfaceElevated
-            ) {
+            Surface(onClick = onNewCall, shape = CircleShape,
+                color = RevOxColors.SurfaceElevated) {
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     RevOxIcon("plus", Modifier.size(23.dp), RevOxColors.Accent)
                 }
@@ -182,7 +197,6 @@ fun CallsScreen(onNewCall: () -> Unit) {
         }
 
         Spacer(Modifier.height(26.dp))
-
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf("Все", "Пропущенные").forEach { filter ->
                 FilterChip(
@@ -197,43 +211,74 @@ fun CallsScreen(onNewCall: () -> Unit) {
                 )
             }
         }
+        Spacer(Modifier.height(16.dp))
 
-        Spacer(Modifier.height(20.dp))
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = RevOxColors.Surface,
-            shape = RoundedCornerShape(22.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, RevOxColors.Border)
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        when {
+            loading -> Box(Modifier.fillMaxWidth().padding(28.dp),
+                contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RevOxColors.Accent)
+            }
+            historyError.isNotBlank() -> Text(historyError,
+                color = RevOxColors.Error, fontSize = 12.sp)
+            visibleCalls.isEmpty() -> Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = RevOxColors.Surface,
+                shape = RoundedCornerShape(22.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, RevOxColors.Border)
             ) {
-                Box(
-                    Modifier.size(66.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(66.dp).clip(RoundedCornerShape(22.dp))
                         .background(RevOxColors.SurfaceElevated),
-                    contentAlignment = Alignment.Center
-                ) {
-                    RevOxIcon("phone", Modifier.size(28.dp), RevOxColors.Accent)
+                        contentAlignment = Alignment.Center) {
+                        RevOxIcon("phone", Modifier.size(28.dp), RevOxColors.Accent)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(if (selectedFilter == "Все") "История пока пуста"
+                        else "Нет пропущенных звонков",
+                        color = RevOxColors.Primary, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(7.dp))
+                    Text("Здесь будут отображаться реальные входящие и исходящие вызовы.",
+                        color = RevOxColors.Secondary, fontSize = 12.sp,
+                        textAlign = TextAlign.Center)
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    if (selectedFilter == "Все") "История пока пуста"
-                    else "Нет пропущенных звонков",
-                    color = RevOxColors.Primary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    "Здесь будут отображаться входящие,\nисходящие и пропущенные вызовы.",
-                    color = RevOxColors.Secondary,
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center
-                )
+            }
+            else -> visibleCalls.forEach { call ->
+                val peer = listOf(call.optString("peer_first_name"),
+                    call.optString("peer_last_name")).filter { it.isNotBlank() }
+                    .joinToString(" ").ifBlank { call.optString("peer_username", "Пользователь") }
+                val status = when (call.optString("status")) {
+                    "missed" -> "Пропущенный"
+                    "rejected" -> "Отклонён"
+                    "accepted", "ended" -> "Завершён"
+                    else -> "Не отвечен"
+                }
+                val direction = if (call.optString("direction") == "outgoing")
+                    "Исходящий" else "Входящий"
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp),
+                    color = RevOxColors.Surface, shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RevOxColors.Border)
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(42.dp).clip(CircleShape)
+                            .background(RevOxColors.SurfaceElevated),
+                            contentAlignment = Alignment.Center) {
+                            RevOxIcon(if (call.optBoolean("is_video")) "video" else "phone",
+                                Modifier.size(21.dp), RevOxColors.Accent)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(peer, color = RevOxColors.Primary, fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium)
+                            Text("$direction · $status",
+                                color = if (call.optString("status") == "missed")
+                                    CallRed else RevOxColors.Secondary, fontSize = 11.sp)
+                            Text(call.optString("started_at").replace("T", " ").take(16),
+                                color = RevOxColors.Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
             }
         }
 
@@ -242,7 +287,6 @@ fun CallsScreen(onNewCall: () -> Unit) {
             fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.4.sp)
         Spacer(Modifier.height(12.dp))
-
         CallActionCard("phone", "Новый аудиозвонок",
             "Голосовой вызов без видео", onNewCall)
         Spacer(Modifier.height(10.dp))

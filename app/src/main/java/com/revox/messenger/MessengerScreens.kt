@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -665,6 +666,7 @@ fun ContactsSearchScreen(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun ConversationScreen(
     token: String,
     chatId: Int,
@@ -679,10 +681,39 @@ fun ConversationScreen(
     var draft by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var messageToDelete by remember { mutableStateOf<JSONObject?>(null) }
+    var deletingMessage by remember { mutableStateOf(false) }
     var peerOnline by remember(chatId, peerUserId) { mutableStateOf(false) }
     var peerLastSeen by remember(chatId, peerUserId) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+
+
+    val messageListState = rememberLazyListState()
+    var followLatestMessage by remember(chatId) { mutableStateOf(true) }
+    var initialPositioned by remember(chatId) { mutableStateOf(false) }
+
+    LaunchedEffect(messageListState) {
+        snapshotFlow {
+            val info = messageListState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            total == 0 || lastVisible >= total - 2
+        }.collect { nearBottom ->
+            followLatestMessage = nearBottom
+        }
+    }
+
+    LaunchedEffect(loading, messages.lastOrNull()?.optInt("id") ?: 0) {
+        if (!loading && messages.isNotEmpty()) {
+            if (!initialPositioned) {
+                messageListState.scrollToItem(messages.lastIndex)
+                initialPositioned = true
+            } else if (followLatestMessage) {
+                messageListState.animateScrollToItem(messages.lastIndex)
+            }
+        }
+    }
 
     fun addMessage(message: JSONObject) {
         val id = message.optInt("id")
@@ -735,6 +766,21 @@ fun ConversationScreen(
                 }
             }
         }
+        val deletedListener = Emitter.Listener { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@Listener
+            val deletedId = data.optInt("messageId")
+            if (deletedId > 0 && data.optString("mode") == "all") {
+                messages = messages.map { message ->
+                    if (message.optInt("id") == deletedId) {
+                        JSONObject(message.toString())
+                            .put("text", "Сообщение удалено")
+                            .put("media", JSONObject.NULL)
+                            .put("type", "text")
+                    } else message
+                }
+                scope.launch { MessageCache.save(context, currentUserId, chatId, messages) }
+            }
+        }
         val statusListener = Emitter.Listener { args ->
             val data = args.firstOrNull() as? JSONObject ?: return@Listener
             if (data.optInt("userId") == peerUserId) {
@@ -769,12 +815,14 @@ fun ConversationScreen(
             }
         }
         NativeSocket.on("new_message", messageListener)
+        NativeSocket.on("message_deleted", deletedListener)
         NativeSocket.on("messages_read", readListener)
         NativeSocket.on("user_status", statusListener)
         NativeSocket.on("user_online", onlineListener)
         NativeSocket.on("user_offline", offlineListener)
         onDispose {
             NativeSocket.off("new_message", messageListener)
+            NativeSocket.off("message_deleted", deletedListener)
             NativeSocket.off("messages_read", readListener)
             NativeSocket.off("user_status", statusListener)
             NativeSocket.off("user_online", onlineListener)
@@ -856,7 +904,8 @@ fun ConversationScreen(
             }
         } else {
             LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                state = messageListState,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
                 reverseLayout = false,
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -869,6 +918,10 @@ fun ConversationScreen(
                     ) {
                         Column(
                             Modifier.widthIn(max = 320.dp)
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { messageToDelete = JSONObject(message.toString()) }
+                                )
                                 .background(
                                     if (mine) RevOxColors.OutgoingMessage else RevOxColors.IncomingMessage,
                                     RoundedCornerShape(16.dp)
@@ -923,6 +976,65 @@ fun ConversationScreen(
             onVoiceSent = { addMessage(it) },
             onError = { error = it }
         )
+
+        messageToDelete?.let { selected ->
+            val selectedId = selected.optInt("id")
+            val mine = selected.optInt("sender_id") == currentUserId
+            AlertDialog(
+                onDismissRequest = { if (!deletingMessage) messageToDelete = null },
+                title = { Text("Удалить сообщение?", color = RevOxColors.Primary) },
+                text = { Text("Выберите, где удалить сообщение.", color = RevOxColors.Secondary) },
+                confirmButton = {
+                    TextButton(enabled = !deletingMessage, onClick = {
+                        deletingMessage = true
+                        scope.launch {
+                            try {
+                                NativeApi.deleteMessage(token, selectedId, false)
+                                messages = messages.filterNot { it.optInt("id") == selectedId }
+                                MessageCache.save(context, currentUserId, chatId, messages)
+                                messageToDelete = null
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось удалить сообщение"
+                            } finally {
+                                deletingMessage = false
+                            }
+                        }
+                    }) { Text("Удалить у меня") }
+                },
+                dismissButton = {
+                    Row {
+                        if (mine) {
+                            TextButton(enabled = !deletingMessage, onClick = {
+                                deletingMessage = true
+                                scope.launch {
+                                    try {
+                                        NativeApi.deleteMessage(token, selectedId, true)
+                                        messages = messages.map { item ->
+                                            if (item.optInt("id") == selectedId) {
+                                                JSONObject(item.toString())
+                                                    .put("text", "Сообщение удалено")
+                                                    .put("media", JSONObject.NULL)
+                                                    .put("type", "text")
+                                            } else item
+                                        }
+                                        MessageCache.save(context, currentUserId, chatId, messages)
+                                        messageToDelete = null
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Не удалось удалить для всех"
+                                    } finally {
+                                        deletingMessage = false
+                                    }
+                                }
+                            }) { Text("Для всех") }
+                        }
+                        TextButton(enabled = !deletingMessage, onClick = { messageToDelete = null }) {
+                            Text("Отмена")
+                        }
+                    }
+                },
+                containerColor = RevOxColors.Surface
+            )
+        }
     }
 }
 

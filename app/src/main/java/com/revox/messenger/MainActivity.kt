@@ -786,12 +786,15 @@ private fun RevOxApp(
                 )
 
                 Page.CALLS -> CallsScreen(
+                    token = NativeApi.token(context),
                     onNewCall = { navigateTo(Page.CONTACTS) }
                 )
 
                 Page.PROFILE -> ProfileScreen(
+                    token = NativeApi.token(context),
+                    context = context,
                     onSettings = { navigateTo(Page.SETTINGS) },
-                    onEdit = { authMessage = "Редактирование профиля подключим к API" }
+                    onSessions = { navigateTo(Page.SESSIONS) }
                 )
 
                 Page.SESSIONS -> SessionsScreen(
@@ -1244,23 +1247,24 @@ private fun ActionRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val icon = when (symbol) {
-                "⚙" -> Icons.Filled.Settings
-                "◇" -> Icons.Filled.Security
-                "▣" -> Icons.Filled.Devices
-                "⌑" -> Icons.Filled.Lock
+                "settings" -> Icons.Filled.Settings
+                "privacy" -> Icons.Filled.Security
+                "devices" -> Icons.Filled.Devices
+                "edit" -> Icons.Filled.Edit
+                "security" -> Icons.Filled.Lock
                 else -> Icons.Filled.Tune
             }
             val tileColor = when (symbol) {
-                "⚙" -> Color(0xFF6875D9)
-                "◇" -> Color(0xFF31A879)
-                "▣" -> Color(0xFF3989D8)
-                "⌑" -> Color(0xFF8A65C7)
+                "settings" -> Color(0xFF6875D9)
+                "privacy" -> Color(0xFF31A879)
+                "devices" -> Color(0xFF3989D8)
+                "edit", "security" -> Color(0xFF8A65C7)
                 else -> Color(0xFF6875D9)
             }
             RevOxIconTile(
                 icon = icon,
                 backgroundColor = tileColor,
-                rotation = if (symbol == "⚙") rotation else 0f
+                rotation = if (symbol == "settings") rotation else 0f
             )
             Spacer(Modifier.width(13.dp))
             Text(title, color = RevOxColors.Primary, fontSize = 14.sp)
@@ -1276,58 +1280,132 @@ private fun ActionRow(
 
 @Composable
 private fun ProfileScreen(
+    token: String,
+    context: android.content.Context,
     onSettings: () -> Unit,
-    onEdit: () -> Unit
+    onSessions: () -> Unit
 ) {
+    var profile by remember { mutableStateOf(JSONObject()) }
+    var editing by remember { mutableStateOf(false) }
+    var username by remember { mutableStateOf("") }
+    var firstName by remember { mutableStateOf("") }
+    var lastName by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(token) {
+        try {
+            profile = NativeApi.loadMe(token)
+            username = profile.optString("username")
+            firstName = profile.optString("first_name")
+            lastName = profile.optString("last_name")
+            NativeApi.saveSession(context, token, profile)
+        } catch (e: Exception) {
+            val cached = context.getSharedPreferences("revox_session", 0)
+                .getString("user", null)
+            if (!cached.isNullOrBlank()) {
+                runCatching { profile = JSONObject(cached) }
+                username = profile.optString("username")
+                firstName = profile.optString("first_name")
+                lastName = profile.optString("last_name")
+            }
+            message = e.message ?: "Не удалось обновить профиль"
+        } finally {
+            loading = false
+        }
+    }
+
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
+        modifier = Modifier.fillMaxSize().statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 24.dp, bottom = 120.dp)
+            .padding(horizontal = 20.dp).padding(top = 24.dp, bottom = 120.dp)
     ) {
-        Text(
-            "Профиль",
-            color = RevOxColors.Primary,
-            fontSize = 27.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        Spacer(Modifier.height(30.dp))
-
+        Text("Профиль", color = RevOxColors.Primary, fontSize = 27.sp,
+            fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(28.dp))
         Box(
-            modifier = Modifier
-                .size(88.dp)
-                .clip(CircleShape)
+            Modifier.size(88.dp).clip(CircleShape)
                 .background(RevOxColors.SurfaceElevated),
             contentAlignment = Alignment.Center
         ) {
-            Text("R", color = RevOxColors.Accent, fontSize = 38.sp)
+            val initials = listOf(firstName, lastName).filter { it.isNotBlank() }
+                .map { it.take(1) }.joinToString("").ifBlank { username.take(1) }
+            Text(initials.uppercase().ifBlank { "?" }, color = RevOxColors.Accent,
+                fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         }
-
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
-            "Ваш профиль",
-            color = RevOxColors.Primary,
-            fontSize = 21.sp,
+            listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ")
+                .ifBlank { "Профиль" },
+            color = RevOxColors.Primary, fontSize = 21.sp,
             fontWeight = FontWeight.Medium
         )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            "Данные аккаунта RevOx",
-            color = RevOxColors.Secondary,
-            fontSize = 12.sp
-        )
-
+        Text("@$username", color = RevOxColors.Secondary, fontSize = 13.sp)
+        if (loading) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(),
+                color = RevOxColors.Accent)
+        }
+        if (message.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(message, color = RevOxColors.Secondary, fontSize = 12.sp)
+        }
         Spacer(Modifier.height(26.dp))
-        ActionRow("Редактировать профиль", "✎", onEdit)
+        ActionRow("Редактировать профиль", "edit", { editing = true })
         Spacer(Modifier.height(10.dp))
-        ActionRow("Настройки", "⚙", onSettings)
+        ActionRow("Настройки", "settings", onSettings)
         Spacer(Modifier.height(10.dp))
-        ActionRow("Конфиденциальность", "◇", onSettings)
+        ActionRow("Конфиденциальность", "privacy", onSettings)
         Spacer(Modifier.height(10.dp))
-        ActionRow("Устройства и сессии", "▣", onSettings)
+        ActionRow("Устройства и сессии", "devices", onSessions)
+    }
+
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { if (!saving) editing = false },
+            title = { Text("Редактировать профиль", color = RevOxColors.Primary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = firstName, onValueChange = { firstName = it },
+                        label = { Text("Имя") }, singleLine = true)
+                    OutlinedTextField(value = lastName, onValueChange = { lastName = it },
+                        label = { Text("Фамилия") }, singleLine = true)
+                    OutlinedTextField(value = username, onValueChange = {
+                        username = it.removePrefix("@").filter { ch ->
+                            ch.isLetterOrDigit() || ch == '_'
+                        }
+                    }, label = { Text("Имя пользователя") }, singleLine = true,
+                        prefix = { Text("@") })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !saving && firstName.isNotBlank() && username.isNotBlank(),
+                    onClick = {
+                        saving = true
+                        message = ""
+                        scope.launch {
+                            try {
+                                NativeApi.updateProfile(token, username, firstName, lastName)
+                                profile = NativeApi.loadMe(token)
+                                NativeApi.saveSession(context, token, profile)
+                                editing = false
+                            } catch (e: Exception) {
+                                message = e.message ?: "Не удалось сохранить профиль"
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }) { Text(if (saving) "Сохранение…" else "Сохранить") }
+            },
+            dismissButton = {
+                TextButton(enabled = !saving, onClick = { editing = false }) {
+                    Text("Отмена")
+                }
+            },
+            containerColor = RevOxColors.Surface
+        )
     }
 }
 
@@ -1440,11 +1518,11 @@ private fun SettingsScreen(
 
         Text("АККАУНТ И БЕЗОПАСНОСТЬ", color = RevOxColors.Muted, fontSize = 11.sp)
         Spacer(Modifier.height(10.dp))
-        ActionRow("Устройства и сеансы", "▣", onSessions)
+        ActionRow("Устройства и сеансы", "devices", onSessions)
         Spacer(Modifier.height(8.dp))
-        ActionRow("Конфиденциальность", "◇", onPrivacy)
+        ActionRow("Конфиденциальность", "privacy", onPrivacy)
         Spacer(Modifier.height(8.dp))
-        ActionRow("Безопасность", "⌑", onPrivacy)
+        ActionRow("Безопасность", "security", onPrivacy)
 
         Spacer(Modifier.height(24.dp))
 
@@ -1530,48 +1608,66 @@ private fun BottomNavigation(
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
-        Page.CHATS to "Чаты",
-        Page.CONTACTS to "Контакты",
-        Page.CALLS to "Звонки",
-        Page.PROFILE to "Профиль"
+        Triple(Page.CHATS, "Чаты", Icons.Outlined.ChatBubbleOutline),
+        Triple(Page.CONTACTS, "Контакты", Icons.Outlined.People),
+        Triple(Page.CALLS, "Звонки", Icons.Outlined.Call),
+        Triple(Page.PROFILE, "Профиль", Icons.Outlined.PersonOutline)
     )
+
     Surface(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 18.dp).height(62.dp),
-        shape = RoundedCornerShape(21.dp),
-        color = RevOxColors.Surface.copy(alpha = 0.94f),
-        border = BorderStroke(0.8.dp, RevOxColors.Border.copy(alpha = 0.65f)),
-        shadowElevation = 7.dp
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(68.dp),
+        shape = RoundedCornerShape(23.dp),
+        color = RevOxColors.Surface.copy(alpha = 0.97f),
+        border = BorderStroke(1.dp, RevOxColors.Border.copy(alpha = 0.72f)),
+        shadowElevation = 9.dp
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 7.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEach { (page, label) ->
+            items.forEach { (page, label, icon) ->
                 val active = selected == page
-                val tint = if (active) RevOxColors.Primary else RevOxColors.Secondary
+                val tint = if (active) RevOxColors.Accent else RevOxColors.Secondary
                 val scale by animateFloatAsState(
-                    targetValue = if (active) 1.04f else 1f,
-                    animationSpec = tween(180),
-                    label = "revox_nav_scale"
+                    targetValue = if (active) 1.08f else 1f,
+                    animationSpec = tween(170),
+                    label = "nexwi_navigation_scale"
                 )
+
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                        .clip(RoundedCornerShape(14.dp)).clickable { onSelect(page) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(
+                            if (active) RevOxColors.Accent.copy(alpha = 0.10f)
+                            else Color.Transparent
+                        )
+                        .clickable { onSelect(page) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Box(
-                        modifier = Modifier.size(width = 42.dp, height = 31.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(if (active) RevOxColors.Primary.copy(alpha = 0.075f) else Color.Transparent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        RevOxNavigationGlyph(page, tint, Modifier.size(21.dp).scale(scale))
-                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = tint,
+                        modifier = Modifier
+                            .size(23.dp)
+                            .scale(scale)
+                    )
+                    Spacer(Modifier.height(3.dp))
                     Text(
-                        text = label, color = tint, fontSize = 9.sp, lineHeight = 11.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        text = label,
+                        color = tint,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1
                     )
                 }
