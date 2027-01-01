@@ -163,17 +163,92 @@ object NativeApi {
         request("/api/auth/verify", "POST",
             JSONObject().put("email", email.trim()).put("code", code.trim()))
 
+    suspend fun login(email: String, password: String) =
+        request(
+            "/api/auth/login",
+            "POST",
+            JSONObject()
+                .put("email", email.trim())
+                .put("password", password)
+        )
+
+    suspend fun setPassword(email: String, password: String) =
+        request(
+            "/api/auth/set-password",
+            "POST",
+            JSONObject()
+                .put("email", email.trim())
+                .put("password", password)
+        )
+
     suspend fun completeRegistration(
         email: String,
         firstName: String,
-        lastName: String,
-        username: String
-    ) = request("/api/auth/complete-registration", "POST",
+        lastName: String
+    ) = request(
+        "/api/auth/complete-registration",
+        "POST",
         JSONObject()
             .put("email", email.trim())
             .put("firstName", firstName.trim())
             .put("lastName", lastName.trim())
-            .put("username", username.trim().lowercase()))
+    )
+
+    suspend fun uploadAvatar(
+        context: Context,
+        token: String,
+        uri: android.net.Uri
+    ): String = withContext(Dispatchers.IO) {
+        val source = context.contentResolver.openInputStream(uri)
+            ?: throw Exception("Не удалось открыть фотографию")
+
+        val bitmap = source.use {
+            android.graphics.BitmapFactory.decodeStream(it)
+        } ?: throw Exception("Не удалось прочитать фотографию")
+
+        val maxSide = 1024
+        val scale = minOf(
+            1f,
+            maxSide.toFloat() / maxOf(bitmap.width, bitmap.height)
+        )
+
+        val resized = if (scale < 1f) {
+            android.graphics.Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+
+        val output = java.io.ByteArrayOutputStream()
+        resized.compress(
+            android.graphics.Bitmap.CompressFormat.JPEG,
+            85,
+            output
+        )
+
+        if (resized !== bitmap) resized.recycle()
+        bitmap.recycle()
+
+        val base64 = android.util.Base64.encodeToString(
+            output.toByteArray(),
+            android.util.Base64.NO_WRAP
+        )
+
+        val result = request(
+            "/api/upload/avatar",
+            "POST",
+            JSONObject().put("image", "data:image/jpeg;base64,$base64"),
+            token
+        )
+
+        result.optString("avatar").ifBlank {
+            throw Exception("Сервер не вернул адрес фотографии")
+        }
+    }
 
     suspend fun loadSettings(token: String): JSONObject =
         request("/api/settings", authToken = token)

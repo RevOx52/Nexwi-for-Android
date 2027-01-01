@@ -187,9 +187,16 @@ private fun RevOxApp(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var confirmPassword by remember { mutableStateOf("") }
+    var selectedAvatarUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var authMessage by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        selectedAvatarUri = uri
+    }
     val uiPreferences = remember(context) {
         context.getSharedPreferences("revox_ui", Context.MODE_PRIVATE)
     }
@@ -507,19 +514,22 @@ private fun RevOxApp(
                     code = verificationCode,
                     firstName = firstName,
                     lastName = lastName,
-                    username = username,
+                    password = password,
+                    confirmPassword = confirmPassword,
+                    avatarSelected = selectedAvatarUri != null,
                     message = authMessage,
                     loading = isAuthenticating,
                     onEmail = { email = it },
                     onCode = { verificationCode = it },
                     onFirstName = { firstName = it },
                     onLastName = { lastName = it },
-                    onUsername = { username = it },
+                    onPassword = { password = it },
+                    onConfirmPassword = { confirmPassword = it },
+                    onPickAvatar = { avatarPicker.launch("image/*") },
                     onGoogleSignIn = {
                         if (!isAuthenticating) {
                             isAuthenticating = true
                             authMessage = ""
-
                             scope.launch {
                                 try {
                                     val google = GoogleSignInManager.signIn(context)
@@ -527,7 +537,6 @@ private fun RevOxApp(
                                         idToken = google.idToken,
                                         nonce = google.nonce
                                     )
-
                                     val token = result.optString("token")
                                     val user = result.optJSONObject("user")
                                         ?: throw Exception("Сервер не вернул профиль")
@@ -552,6 +561,8 @@ private fun RevOxApp(
                     onBack = {
                         authStage = AuthStage.EMAIL
                         verificationCode = ""
+                        password = ""
+                        confirmPassword = ""
                         authMessage = ""
                     },
                     onSubmit = {
@@ -593,24 +604,18 @@ private fun RevOxApp(
                                                     verificationCode
                                                 )
 
-                                                if (result.optBoolean("exists")) {
-                                                    val token = result.optString("token")
-                                                    val user = result.optJSONObject("user")
-                                                        ?: throw Exception("Сервер не вернул профиль")
-
-                                                    if (token.isBlank()) {
-                                                        throw Exception("Сервер не вернул токен")
-                                                    }
-
-                                                    NativeApi.saveSession(context, token, user)
-                                                    NativeSocket.connect(token)
-                                                    authMessage = ""
-                                                    page = Page.CHATS
-                                                } else if (result.optBoolean("needsRegistration")) {
-                                                    authStage = AuthStage.PROFILE
-                                                    authMessage = "Почта подтверждена"
+                                                authStage = if (result.optBoolean("hasPassword")) {
+                                                    AuthStage.LOGIN
                                                 } else {
-                                                    throw Exception("Неожиданный ответ сервера")
+                                                    AuthStage.SET_PASSWORD
+                                                }
+
+                                                password = ""
+                                                confirmPassword = ""
+                                                authMessage = if (result.optBoolean("hasPassword")) {
+                                                    "Почта подтверждена"
+                                                } else {
+                                                    "Почта подтверждена. Создай пароль."
                                                 }
                                             } catch (e: Exception) {
                                                 authMessage = e.message ?: "Не удалось проверить код"
@@ -621,23 +626,15 @@ private fun RevOxApp(
                                     }
                                 }
 
-                                AuthStage.PROFILE -> {
-                                    if (firstName.isBlank()) {
-                                        authMessage = "Укажи имя"
-                                    } else if (!username.matches(Regex("^[a-zA-Z0-9_]{3,24}$"))) {
-                                        authMessage = "Username: 3–24 символа, латиница, цифры и _"
+                                AuthStage.LOGIN -> {
+                                    if (password.isBlank()) {
+                                        authMessage = "Введи пароль"
                                     } else {
                                         isAuthenticating = true
                                         authMessage = ""
                                         scope.launch {
                                             try {
-                                                val result = NativeApi.completeRegistration(
-                                                    email = email,
-                                                    firstName = firstName,
-                                                    lastName = lastName,
-                                                    username = username
-                                                )
-
+                                                val result = NativeApi.login(email, password)
                                                 val token = result.optString("token")
                                                 val user = result.optJSONObject("user")
                                                     ?: throw Exception("Сервер не вернул профиль")
@@ -648,10 +645,103 @@ private fun RevOxApp(
 
                                                 NativeApi.saveSession(context, token, user)
                                                 NativeSocket.connect(token)
-                                                authMessage = ""
+                                                password = ""
                                                 page = Page.CHATS
                                             } catch (e: Exception) {
-                                                authMessage = e.message ?: "Не удалось создать аккаунт"
+                                                authMessage = e.message ?: "Не удалось войти"
+                                            } finally {
+                                                isAuthenticating = false
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AuthStage.SET_PASSWORD -> {
+                                    when {
+                                        password.length < 8 ->
+                                            authMessage = "Пароль должен содержать минимум 8 символов"
+
+                                        password.length > 200 ->
+                                            authMessage = "Пароль слишком длинный"
+
+                                        password != confirmPassword ->
+                                            authMessage = "Пароли не совпадают"
+
+                                        else -> {
+                                            isAuthenticating = true
+                                            authMessage = ""
+                                            scope.launch {
+                                                try {
+                                                    val result = NativeApi.setPassword(
+                                                        email,
+                                                        password
+                                                    )
+
+                                                    val token = result.optString("token")
+                                                    val user = result.optJSONObject("user")
+
+                                                    if (token.isNotBlank() && user != null) {
+                                                        NativeApi.saveSession(context, token, user)
+                                                        NativeSocket.connect(token)
+                                                        password = ""
+                                                        confirmPassword = ""
+                                                        page = Page.CHATS
+                                                    } else if (result.optBoolean("needsProfile")) {
+                                                        authStage = AuthStage.PROFILE
+                                                        authMessage = "Пароль сохранён. Заполни профиль."
+                                                    } else {
+                                                        throw Exception("Неожиданный ответ сервера")
+                                                    }
+                                                } catch (e: Exception) {
+                                                    authMessage = e.message ?: "Не удалось сохранить пароль"
+                                                } finally {
+                                                    isAuthenticating = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AuthStage.PROFILE -> {
+                                    if (firstName.isBlank()) {
+                                        authMessage = "Укажи имя"
+                                    } else {
+                                        isAuthenticating = true
+                                        authMessage = ""
+                                        scope.launch {
+                                            try {
+                                                val result = NativeApi.completeRegistration(
+                                                    email = email,
+                                                    firstName = firstName,
+                                                    lastName = lastName
+                                                )
+
+                                                val token = result.optString("token")
+                                                val user = result.optJSONObject("user")
+                                                    ?: throw Exception("Сервер не вернул профиль")
+
+                                                if (token.isBlank()) {
+                                                    throw Exception("Сервер не вернул токен")
+                                                }
+
+                                                if (selectedAvatarUri != null) {
+                                                    val avatar = NativeApi.uploadAvatar(
+                                                        context,
+                                                        token,
+                                                        selectedAvatarUri!!
+                                                    )
+                                                    user.put("avatar", avatar)
+                                                }
+
+                                                NativeApi.saveSession(context, token, user)
+                                                NativeSocket.connect(token)
+
+                                                password = ""
+                                                confirmPassword = ""
+                                                page = Page.CHATS
+                                            } catch (e: Exception) {
+                                                authMessage = e.message
+                                                    ?: "Не удалось создать аккаунт"
                                             } finally {
                                                 isAuthenticating = false
                                             }
@@ -662,7 +752,6 @@ private fun RevOxApp(
                         }
                     }
                 )
-
                 Page.CHATS -> ChatListScreen(
                     token = NativeApi.token(context),
                     onOpenChat = { id, title, userId ->

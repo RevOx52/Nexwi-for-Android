@@ -1,11 +1,15 @@
 package com.revox.messenger
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -13,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.revox.messenger.ui.theme.RevOxColors
@@ -20,6 +25,8 @@ import com.revox.messenger.ui.theme.RevOxColors
 enum class AuthStage {
     EMAIL,
     CODE,
+    LOGIN,
+    SET_PASSWORD,
     PROFILE
 }
 
@@ -30,14 +37,18 @@ fun EmailAuthScreen(
     code: String,
     firstName: String,
     lastName: String,
-    username: String,
+    password: String,
+    confirmPassword: String,
+    avatarSelected: Boolean,
     message: String,
     loading: Boolean,
     onEmail: (String) -> Unit,
     onCode: (String) -> Unit,
     onFirstName: (String) -> Unit,
     onLastName: (String) -> Unit,
-    onUsername: (String) -> Unit,
+    onPassword: (String) -> Unit,
+    onConfirmPassword: (String) -> Unit,
+    onPickAvatar: () -> Unit,
     onSubmit: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onBack: () -> Unit
@@ -59,9 +70,10 @@ fun EmailAuthScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                "R",
+                "N",
                 color = RevOxColors.Accent,
-                fontSize = 36.sp
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Bold
             )
         }
 
@@ -69,8 +81,10 @@ fun EmailAuthScreen(
 
         Text(
             when (stage) {
-                AuthStage.EMAIL -> "Вход в RevOx"
+                AuthStage.EMAIL -> "Вход в NEXWI"
                 AuthStage.CODE -> "Проверь почту"
+                AuthStage.LOGIN -> "С возвращением"
+                AuthStage.SET_PASSWORD -> "Создать пароль"
                 AuthStage.PROFILE -> "Создать профиль"
             },
             color = RevOxColors.Primary,
@@ -84,7 +98,9 @@ fun EmailAuthScreen(
             when (stage) {
                 AuthStage.EMAIL -> "Войди или создай аккаунт по электронной почте."
                 AuthStage.CODE -> "Мы отправили шестизначный код на $email"
-                AuthStage.PROFILE -> "Email подтверждён. Осталось заполнить профиль."
+                AuthStage.LOGIN -> "Введи пароль своего аккаунта."
+                AuthStage.SET_PASSWORD -> "Придумай пароль для своего аккаунта."
+                AuthStage.PROFILE -> "Почта подтверждена. Заполни данные профиля."
             },
             color = RevOxColors.Secondary,
             fontSize = 13.sp,
@@ -94,29 +110,89 @@ fun EmailAuthScreen(
         Spacer(Modifier.height(30.dp))
 
         when (stage) {
-            AuthStage.EMAIL -> {
-                AuthField(
-                    label = "Электронная почта",
-                    value = email,
-                    placeholder = "name@example.com",
-                    keyboardType = KeyboardType.Email,
-                    onValueChange = onEmail
-                )
-            }
+            AuthStage.EMAIL -> AuthField(
+                label = "Электронная почта",
+                value = email,
+                placeholder = "name@example.com",
+                keyboardType = KeyboardType.Email,
+                onValueChange = onEmail
+            )
 
-            AuthStage.CODE -> {
+            AuthStage.CODE -> AuthField(
+                label = "Код подтверждения",
+                value = code,
+                placeholder = "000000",
+                keyboardType = KeyboardType.Number,
+                onValueChange = {
+                    onCode(it.filter(Char::isDigit).take(6))
+                }
+            )
+
+            AuthStage.LOGIN -> AuthField(
+                label = "Пароль",
+                value = password,
+                placeholder = "Твой пароль",
+                password = true,
+                onValueChange = onPassword
+            )
+
+            AuthStage.SET_PASSWORD -> {
                 AuthField(
-                    label = "Код подтверждения",
-                    value = code,
-                    placeholder = "000000",
-                    keyboardType = KeyboardType.Number,
-                    onValueChange = {
-                        onCode(it.filter(Char::isDigit).take(6))
-                    }
+                    label = "Новый пароль",
+                    value = password,
+                    placeholder = "Минимум 8 символов",
+                    password = true,
+                    onValueChange = onPassword
+                )
+
+                Spacer(Modifier.height(15.dp))
+
+                AuthField(
+                    label = "Повтор пароля",
+                    value = confirmPassword,
+                    placeholder = "Повтори пароль",
+                    password = true,
+                    onValueChange = onConfirmPassword
                 )
             }
 
             AuthStage.PROFILE -> {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(92.dp)
+                                .clip(CircleShape)
+                                .background(RevOxColors.SurfaceElevated)
+                                .clickable(onClick = onPickAvatar),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Person,
+                                contentDescription = "Выбрать фотографию",
+                                tint = RevOxColors.Accent,
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        TextButton(onClick = onPickAvatar) {
+                            Text(
+                                if (avatarSelected) "Фото выбрано" else "Добавить фотографию",
+                                color = RevOxColors.Accent
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
                 AuthField(
                     label = "Имя",
                     value = firstName,
@@ -131,15 +207,6 @@ fun EmailAuthScreen(
                     value = lastName,
                     placeholder = "Фамилия",
                     onValueChange = onLastName
-                )
-
-                Spacer(Modifier.height(15.dp))
-
-                AuthField(
-                    label = "Username (обязательно)",
-                    value = username,
-                    placeholder = "username",
-                    onValueChange = onUsername
                 )
             }
         }
@@ -173,6 +240,8 @@ fun EmailAuthScreen(
                     loading -> "Подождите..."
                     stage == AuthStage.EMAIL -> "Получить код"
                     stage == AuthStage.CODE -> "Подтвердить"
+                    stage == AuthStage.LOGIN -> "Войти"
+                    stage == AuthStage.SET_PASSWORD -> "Продолжить"
                     else -> "Создать аккаунт"
                 },
                 fontWeight = FontWeight.SemiBold
@@ -210,22 +279,18 @@ fun EmailAuthScreen(
 
         if (stage != AuthStage.EMAIL) {
             Spacer(Modifier.height(8.dp))
-
             TextButton(
                 onClick = onBack,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    "Назад",
-                    color = RevOxColors.Secondary
-                )
+                Text("Назад", color = RevOxColors.Secondary)
             }
         }
 
         Spacer(Modifier.height(24.dp))
 
         Text(
-            "RevOx · Общение без лишнего.",
+            "NEXWI Messenger",
             color = RevOxColors.Muted,
             fontSize = 11.sp
         )
@@ -238,6 +303,7 @@ private fun AuthField(
     value: String,
     placeholder: String,
     keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
     onValueChange: (String) -> Unit
 ) {
     Text(
@@ -252,14 +318,19 @@ private fun AuthField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
-        placeholder = {
-            Text(placeholder)
-        },
+        placeholder = { Text(placeholder) },
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = keyboardType
-        ),
+        visualTransformation = if (password) {
+            PasswordVisualTransformation()
+        } else {
+            androidx.compose.ui.text.input.VisualTransformation.None
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) {
+            KeyboardType.Password
+        } else {
+            keyboardType
+        }),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = RevOxColors.Accent,
             unfocusedBorderColor = RevOxColors.Border,
