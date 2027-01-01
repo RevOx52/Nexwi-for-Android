@@ -332,54 +332,76 @@ object NativeApi {
 
 
     suspend fun sendMedia(
-        chatId: String,
-        fileBytes: ByteArray,
-        filename: String,
-        mime: String
-    ): JSONObject {
-        val boundary = "----NEXWI${System.currentTimeMillis()}"
-        val connection = URL("$baseUrl/api/upload").openConnection() as HttpURLConnection
+        context: Context,
+        token: String,
+        chatId: Int,
+        uri: android.net.Uri
+    ): JSONObject = withContext(Dispatchers.IO) {
+        if (token.isBlank()) throw Exception("Нет активной сессии")
 
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.setRequestProperty(
-            "Authorization",
-            "Bearer $token"
-        )
-        connection.setRequestProperty(
-            "Content-Type",
-            "multipart/form-data; boundary=$boundary"
-        )
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
 
-        connection.outputStream.use { out ->
-            out.writeBytes("--$boundary\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\"chatId\"\r\n\r\n")
-            out.writeBytes("$chatId\r\n")
+        var filename = "attachment"
+        resolver.query(uri, null, null, null, null)?.use { cursor ->
+            val column = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (column >= 0 && cursor.moveToFirst()) {
+                filename = cursor.getString(column)?.takeIf { it.isNotBlank() }
+                    ?: filename
+            }
+        }
 
-            out.writeBytes("--$boundary\r\n")
-            out.writeBytes(
-                "Content-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\n"
+        val fileBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw Exception("Не удалось прочитать файл")
+
+        if (fileBytes.isEmpty()) throw Exception("Выбранный файл пуст")
+
+        val boundary = "----NEXWI" + System.currentTimeMillis()
+        val connection = URL("$BASE/api/upload")
+            .openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30000
+            connection.readTimeout = 60000
+            connection.doOutput = true
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty(
+                "Content-Type",
+                "multipart/form-data; boundary=$boundary"
             )
-            out.writeBytes("Content-Type: $mime\r\n\r\n")
-            out.write(fileBytes)
-            out.writeBytes("\r\n--$boundary--\r\n")
+
+            DataOutputStream(connection.outputStream).use { out ->
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"chatId\"\r\n\r\n")
+                out.writeBytes("$chatId\r\n")
+                out.writeBytes("--$boundary\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\n")
+                out.writeBytes("Content-Type: $mime\r\n\r\n")
+                out.write(fileBytes)
+                out.writeBytes("\r\n--$boundary--\r\n")
+                out.flush()
+            }
+
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = JSONObject(response.ifBlank { "{}" })
+
+            if (code !in 200..299 || !json.optBoolean("success", true)) {
+                throw NativeApiException(
+                    code,
+                    json.optString("message").ifBlank {
+                        "Ошибка загрузки вложения ($code)"
+                    }
+                )
+            }
+
+            json
+        } finally {
+            connection.disconnect()
         }
-
-        val responseCode = connection.responseCode
-        val stream = if (responseCode in 200..299) {
-            connection.inputStream
-        } else {
-            connection.errorStream
-        }
-
-        val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        connection.disconnect()
-
-        if (responseCode !in 200..299) {
-            throw NativeApiException(responseCode, response)
-        }
-
-        return JSONObject(response)
     }
 
     suspend fun sendVoice(token: String, chatId: Int, file: File): JSONObject =
