@@ -1,7 +1,36 @@
+# Gradle
 .gradle/
 build/
-app/build/
-app/google-services.json
+**/build/
+.kotlin/
+
+# Android
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Firebase
+google-services.json
+**/google-services.json
+
+# Signing keys
 *.jks
 *.keystore
-local.properties
+*.p12
+*.pfx
+
+# Secrets and environment
+.env
+.env.*
+!.env.example
+keystore.properties
+signing.properties
+
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
