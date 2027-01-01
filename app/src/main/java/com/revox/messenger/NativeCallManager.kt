@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.ToneGenerator
 import androidx.core.content.ContextCompat
 import io.socket.emitter.Emitter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,7 +45,9 @@ data class NativeCallState(
     val outgoing: Boolean,
     val status: String = "connecting",
     val microphoneEnabled: Boolean = true,
-    val cameraEnabled: Boolean = true
+    val cameraEnabled: Boolean = true,
+    val speakerphoneEnabled: Boolean = false,
+    val connectedAt: Long = 0L
 )
 
 object NativeCallManager {
@@ -62,10 +67,15 @@ object NativeCallManager {
     private var capturer: CameraVideoCapturer? = null
     private var textureHelper: SurfaceTextureHelper? = null
     private var audioManager: AudioManager? = null
+    private var applicationContextForCall: Context? = null
+    private var remoteVideoTrack: VideoTrack? = null
+    private var ringbackGenerator: ToneGenerator? = null
+    private var ringbackJob: Job? = null
     private val pendingIce = mutableListOf<IceCandidate>()
 
     var onStateChanged: ((NativeCallState?) -> Unit)? = null
     var onRemoteVideo: ((VideoTrack) -> Unit)? = null
+    var onVideoTracksChanged: ((VideoTrack?, VideoTrack?, EglBase.Context?) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
 
     private var acceptedListener: Emitter.Listener? = null
@@ -74,6 +84,51 @@ object NativeCallManager {
     private var endedListener: Emitter.Listener? = null
 
     fun currentCall(): NativeCallState? = call
+
+    private fun notifyVideoTracks() {
+        onVideoTracksChanged?.invoke(
+            videoTrack,
+            remoteVideoTrack,
+            egl?.eglBaseContext
+        )
+    }
+
+    private fun startRingback() {
+        stopRingback()
+        val generator = try {
+            ToneGenerator(AudioManager.STREAM_VOICE_CALL, 65)
+        } catch (_: Exception) {
+            null
+        } ?: return
+
+        ringbackGenerator = generator
+        ringbackJob = scope.launch {
+            while (call?.status == "calling") {
+                generator.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1600)
+                delay(3600)
+            }
+            if (ringbackGenerator === generator) stopRingback()
+        }
+    }
+
+    private fun stopRingback() {
+        ringbackJob?.cancel()
+        ringbackJob = null
+        try {
+            ringbackGenerator?.stopTone()
+            ringbackGenerator?.release()
+        } catch (_: Exception) {
+        }
+        ringbackGenerator = null
+    }
+
+    fun toggleSpeakerphone() {
+        val active = call ?: return
+        val enabled = !active.speakerphoneEnabled
+        audioManager?.isSpeakerphoneOn = enabled
+        call = active.copy(speakerphoneEnabled = enabled)
+        notifyState()
+    }
 
     fun startOutgoing(
         context: Context,
@@ -97,6 +152,7 @@ object NativeCallManager {
             id, chatId, peerUserId, peerName, video, true, "calling"
         )
         notifyState()
+        startRingback()
         registerListeners(context.applicationContext, token)
 
         NativeSocket.emit(
@@ -169,6 +225,7 @@ object NativeCallManager {
             if (data.optString("callId") != active.callId || !active.outgoing) {
                 return@Listener
             }
+            stopRingback()
             scope.launch {
                 try {
                     if (!hasPermissions(context, active.video)) {
@@ -225,6 +282,8 @@ object NativeCallManager {
         token: String,
         video: Boolean
     ) {
+        applicationContextForCall = context.applicationContext
+        CallForegroundService.start(context.applicationContext, video, call?.peerName ?: "Звонок NEXWI")
         withContext(Dispatchers.IO) {
             val ice = NativeApi.loadIceServers(token)
             if (ice.length() == 0) {
@@ -278,6 +337,7 @@ object NativeCallManager {
             )
             capturer!!.startCapture(1280, 720, 24)
             videoTrack = factory!!.createVideoTrack("revox_video", videoSource)
+            notifyVideoTracks()
         }
 
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -359,7 +419,11 @@ object NativeCallManager {
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {
                 val track = receiver?.track() as? VideoTrack ?: return
-                onRemoteVideo?.invoke(track)
+                scope.launch {
+                    remoteVideoTrack = track
+                    onRemoteVideo?.invoke(track)
+                    notifyVideoTracks()
+                }
             }
         }) ?: throw Exception("Не удалось создать PeerConnection")
 
@@ -543,7 +607,12 @@ object NativeCallManager {
     }
 
     private fun updateState(status: String) {
-        call = call?.copy(status = status)
+        call = call?.let { active ->
+            active.copy(
+                status = status,
+                connectedAt = if (status == "active" && active.connectedAt == 0L) System.currentTimeMillis() else active.connectedAt
+            )
+        }
         notifyState()
     }
 
@@ -564,7 +633,12 @@ object NativeCallManager {
     }
 
     private fun cleanup() {
+        CallForegroundService.stop(applicationContextForCall)
+        applicationContextForCall = null
+        stopRingback()
         removeListeners()
+        remoteVideoTrack = null
+        notifyVideoTracks()
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose()
         capturer = null

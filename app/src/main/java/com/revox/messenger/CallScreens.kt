@@ -24,6 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import org.webrtc.EglBase
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 import com.revox.messenger.ui.theme.RevOxColors
 import org.json.JSONObject
 
@@ -112,6 +117,12 @@ private fun RevOxIcon(
                     path(listOf(32f to 21f, 42f to 15f, 42f to 33f, 32f to 27f))
                     path(listOf(7f to 14f, 5f to 17f, 5f to 31f,
                         7f to 34f, 25f to 34f))
+                }
+                "speaker" -> {
+                    path(listOf(6f to 18f, 15f to 18f, 26f to 8f,
+                        26f to 40f, 15f to 30f, 6f to 30f, 6f to 18f))
+                    path(listOf(31f to 16f, 36f to 24f, 31f to 32f))
+                    path(listOf(35f to 10f, 43f to 24f, 35f to 38f))
                 }
                 "switch" -> {
                     path(listOf(8f to 17f, 15f to 10f, 39f to 10f))
@@ -334,6 +345,55 @@ private fun CallActionCard(
 }
 
 @Composable
+private fun CallVideoSurface(
+    track: VideoTrack,
+    eglContext: EglBase.Context,
+    modifier: Modifier = Modifier,
+    mirror: Boolean = false
+) {
+    val context = LocalContext.current
+    val renderer = remember(track, eglContext) {
+        SurfaceViewRenderer(context).apply {
+            init(eglContext, null)
+            setEnableHardwareScaler(true)
+            setMirror(mirror)
+            setZOrderMediaOverlay(mirror)
+            track.addSink(this)
+        }
+    }
+
+    DisposableEffect(renderer, track) {
+        onDispose {
+            try {
+                track.removeSink(renderer)
+                renderer.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { renderer },
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun rememberCallDuration(call: NativeCallState): String {
+    var now by remember(call.callId) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(call.callId, call.status, call.connectedAt) {
+        while (call.status == "active") {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val seconds = if (call.connectedAt > 0L) {
+        ((now - call.connectedAt).coerceAtLeast(0L) / 1000L).toInt()
+    } else 0
+    return "%02d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@Composable
 fun ActiveCallScreen(
     name: String,
     status: String,
@@ -341,6 +401,11 @@ fun ActiveCallScreen(
     isVideo: Boolean,
     microphoneEnabled: Boolean,
     cameraEnabled: Boolean,
+    speakerphoneEnabled: Boolean = false,
+    localVideoTrack: VideoTrack? = null,
+    remoteVideoTrack: VideoTrack? = null,
+    eglContext: EglBase.Context? = null,
+    onSpeakerToggle: () -> Unit = {},
     onMicrophoneToggle: () -> Unit,
     onCameraToggle: () -> Unit,
     onSwitchCamera: () -> Unit,
@@ -375,7 +440,13 @@ fun ActiveCallScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (remoteVideoTrack != null && eglContext != null) {
+                        CallVideoSurface(
+                            track = remoteVideoTrack,
+                            eglContext = eglContext,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CallAvatar(name, 92)
                         Spacer(Modifier.height(16.dp))
                         Text(
@@ -404,7 +475,16 @@ fun ActiveCallScreen(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Вы", color = Color.White, fontSize = 12.sp)
+                        if (localVideoTrack != null && eglContext != null) {
+                            CallVideoSurface(
+                                track = localVideoTrack,
+                                eglContext = eglContext,
+                                modifier = Modifier.fillMaxSize(),
+                                mirror = true
+                            )
+                        } else {
+                            Text("Вы", color = Color.White, fontSize = 12.sp)
+                        }
                     }
                 }
 
@@ -458,6 +538,12 @@ fun ActiveCallScreen(
                 "Микрофон",
                 microphoneEnabled,
                 onMicrophoneToggle
+            )
+            CallControl(
+                "speaker",
+                "Динамик",
+                speakerphoneEnabled,
+                onSpeakerToggle
             )
 
             if (isVideo) {

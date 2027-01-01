@@ -42,6 +42,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.revox.messenger.ui.theme.RevOxColors
 import com.revox.messenger.ui.theme.RevOxTheme
 import org.json.JSONObject
+import org.webrtc.EglBase
+import org.webrtc.VideoTrack
 import io.socket.emitter.Emitter
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -309,11 +311,19 @@ private fun RevOxApp(
     var pendingIncomingCall by remember { mutableStateOf<JSONObject?>(null) }
     var pendingOutgoingCall by remember { mutableStateOf<JSONObject?>(null) }
     var activeCall by remember { mutableStateOf(NativeCallManager.currentCall()) }
+    var localVideoTrack by remember { mutableStateOf<VideoTrack?>(null) }
+    var remoteVideoTrack by remember { mutableStateOf<VideoTrack?>(null) }
+    var callEglContext by remember { mutableStateOf<EglBase.Context?>(null) }
     val incomingPermissionScope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         NativeCallManager.onStateChanged = { state ->
             activeCall = state
+        }
+        NativeCallManager.onVideoTracksChanged = { local, remote, egl ->
+            localVideoTrack = local
+            remoteVideoTrack = remote
+            callEglContext = egl
         }
         NativeCallManager.onError = { message ->
             incomingPermissionScope.launch {
@@ -323,6 +333,7 @@ private fun RevOxApp(
         onDispose {
             NativeCallManager.onStateChanged = null
             NativeCallManager.onError = null
+            NativeCallManager.onVideoTracksChanged = null
         }
     }
 
@@ -856,10 +867,15 @@ private fun RevOxApp(
             ActiveCallScreen(
                 name = call.peerName,
                 status = callStatus,
-                duration = "",
+                duration = rememberCallDuration(call),
                 isVideo = call.video,
                 microphoneEnabled = call.microphoneEnabled,
                 cameraEnabled = call.cameraEnabled,
+                speakerphoneEnabled = call.speakerphoneEnabled,
+                localVideoTrack = localVideoTrack,
+                remoteVideoTrack = remoteVideoTrack,
+                eglContext = callEglContext,
+                onSpeakerToggle = { NativeCallManager.toggleSpeakerphone() },
                 onMicrophoneToggle = { NativeCallManager.toggleMicrophone() },
                 onCameraToggle = { NativeCallManager.toggleCamera() },
                 onSwitchCamera = { NativeCallManager.switchCamera() },
@@ -879,71 +895,95 @@ private fun RevOxApp(
         }
 
         incomingCall?.let { call ->
-            val callerName = call.optString("fromUserName")
-                .ifBlank { "Неизвестный пользователь" }
+            val callerName = call.optString("fromUserName").ifBlank { "Неизвестный пользователь" }
             val chatId = call.optInt("chatId")
             val callerId = call.optInt("fromUserId")
             val callId = call.optString("callId")
             val isVideo = call.optBoolean("video")
 
-            AlertDialog(
+            androidx.compose.ui.window.Dialog(
                 onDismissRequest = {
-                    NativeSocket.emit(
-                        "call:reject",
-                        JSONObject().put("chatId", chatId)
-                            .put("targetUserId", callerId)
-                            .put("callId", callId)
-                    )
+                    NativeSocket.emit("call:reject", JSONObject()
+                        .put("chatId", chatId).put("targetUserId", callerId).put("callId", callId))
                     incomingCall = null
                 },
-                title = {
-                    Text(
-                        if (isVideo) "Входящий видеозвонок" else "Входящий аудиозвонок",
-                        color = RevOxColors.Primary
-                    )
-                },
-                text = {
-                    Column {
-                        Text(
-                            callerName,
-                            color = RevOxColors.Primary
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        pendingIncomingCall = JSONObject(call.toString())
-                        incomingCall = null
-
-                        val requiredPermissions = if (isVideo) {
-                            arrayOf(
-                                Manifest.permission.RECORD_AUDIO,
-                                Manifest.permission.CAMERA
-                            )
-                        } else {
-                            arrayOf(Manifest.permission.RECORD_AUDIO)
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = Color(0xFF090B0F)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 42.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(Modifier.height(38.dp))
+                            Text("NEXWI", color = Color(0xFF9BA8B8), fontSize = 12.sp, letterSpacing = 4.sp)
+                            Spacer(Modifier.height(54.dp))
+                            Surface(
+                                modifier = Modifier.size(118.dp),
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = Color(0xFF202833),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x334D9BE6))
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(callerName.trim().take(1).uppercase().ifBlank { "N" },
+                                        color = Color.White, fontSize = 48.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                                }
+                            }
+                            Spacer(Modifier.height(28.dp))
+                            Text(callerName, color = Color.White, fontSize = 25.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            Spacer(Modifier.height(10.dp))
+                            Text(if (isVideo) "Входящий видеозвонок" else "Входящий аудиозвонок",
+                                color = Color(0xFF9BA3AE), fontSize = 14.sp)
                         }
-
-                        incomingPermissionLauncher.launch(requiredPermissions)
-                    }) {
-                        Text("Ответить", color = RevOxColors.Primary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Surface(
+                                    onClick = {
+                                        NativeSocket.emit("call:reject", JSONObject()
+                                            .put("chatId", chatId).put("targetUserId", callerId).put("callId", callId))
+                                        incomingCall = null
+                                    },
+                                    modifier = Modifier.size(68.dp),
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = Color(0xFFE5484D)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("Отклонить", color = Color.White, fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Surface(
+                                    onClick = {
+                                        pendingIncomingCall = JSONObject(call.toString())
+                                        incomingCall = null
+                                        val requiredPermissions = if (isVideo) {
+                                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                        } else arrayOf(Manifest.permission.RECORD_AUDIO)
+                                        incomingPermissionLauncher.launch(requiredPermissions)
+                                    },
+                                    modifier = Modifier.size(68.dp),
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = Color(0xFF24A66A)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("Ответить", color = Color.White, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        NativeSocket.emit(
-                            "call:reject",
-                            JSONObject().put("chatId", chatId)
-                                .put("targetUserId", callerId)
-                                .put("callId", callId)
-                        )
-                        incomingCall = null
-                    }) {
-                        Text("Отклонить", color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                containerColor = RevOxColors.Surface
-            )
+                }
+            }
         }
 
         SnackbarHost(
