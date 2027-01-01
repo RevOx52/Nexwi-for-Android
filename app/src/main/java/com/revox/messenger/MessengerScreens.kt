@@ -270,7 +270,12 @@ fun ChatListScreen(
                 Text("Поиск", color = RevOxColors.Muted, fontSize = 14.sp)
             },
             leadingIcon = {
-                Text("⌕", color = RevOxColors.Secondary, fontSize = 23.sp)
+                Icon(
+                    imageVector = androidx.compose.material.icons.Icons.Filled.Search,
+                    contentDescription = "Поиск",
+                    tint = RevOxColors.Secondary,
+                    modifier = Modifier.size(20.dp)
+                )
             },
             singleLine = true,
             shape = RoundedCornerShape(24.dp),
@@ -450,11 +455,11 @@ fun ChatListScreen(
                                 )
 
                                 if (pinned) {
-                                    Text(
-                                        "⌖",
-                                        color = RevOxColors.Muted,
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(start = 5.dp)
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Filled.PushPin,
+                                        contentDescription = "Закреплённый чат",
+                                        tint = RevOxColors.Muted,
+                                        modifier = Modifier.padding(start = 5.dp).size(13.dp)
                                     )
                                 }
 
@@ -661,6 +666,123 @@ fun ContactsSearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MediaMessageBubble(
+    token: String,
+    mediaUrl: String,
+    isVideo: Boolean
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var localFile by remember(mediaUrl) { mutableStateOf<java.io.File?>(null) }
+    var failed by remember(mediaUrl) { mutableStateOf(false) }
+    var loading by remember(mediaUrl) { mutableStateOf(true) }
+
+    LaunchedEffect(token, mediaUrl) {
+        loading = true
+        failed = false
+        localFile = null
+        try {
+            val url = if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
+                mediaUrl
+            } else {
+                ServerConfig.BASE_URL.trimEnd('/') + "/" + mediaUrl.trimStart('/')
+            }
+            val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                try {
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 30000
+                    connection.setRequestProperty("Authorization", "Bearer $token")
+                    val code = connection.responseCode
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                    val suffix = if (isVideo) ".mp4" else ".img"
+                    val target = java.io.File(context.cacheDir, "nexwi-media-${mediaUrl.hashCode()}$suffix")
+                    connection.inputStream.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            localFile = file
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    when {
+        loading -> Box(
+            Modifier.fillMaxWidth().height(190.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(RevOxColors.SurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(26.dp),
+                color = RevOxColors.Accent,
+                strokeWidth = 2.dp
+            )
+        }
+        failed || localFile == null -> Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (isVideo) androidx.compose.material.icons.Icons.Filled.Videocam
+                    else androidx.compose.material.icons.Icons.Filled.BrokenImage,
+                contentDescription = null,
+                tint = RevOxColors.Secondary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Не удалось загрузить вложение", color = RevOxColors.Secondary, fontSize = 12.sp)
+        }
+        isVideo -> {
+            key(mediaUrl) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    modifier = Modifier.fillMaxWidth().height(210.dp)
+                        .clip(RoundedCornerShape(14.dp)),
+                    factory = { viewContext ->
+                        android.widget.VideoView(viewContext).apply {
+                            setVideoPath(localFile!!.absolutePath)
+                            setMediaController(android.widget.MediaController(viewContext).also {
+                                it.setAnchorView(this)
+                            })
+                        }
+                    },
+                    update = { view ->
+                        if (view.tag != localFile!!.absolutePath) {
+                            view.tag = localFile!!.absolutePath
+                            view.setVideoPath(localFile!!.absolutePath)
+                        }
+                    }
+                )
+            }
+        }
+        else -> {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 280.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+                factory = { viewContext ->
+                    android.widget.ImageView(viewContext).apply {
+                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        adjustViewBounds = true
+                        setImageBitmap(android.graphics.BitmapFactory.decodeFile(localFile!!.absolutePath))
+                    }
+                },
+                update = { view ->
+                    if (view.tag != localFile!!.absolutePath) {
+                        view.tag = localFile!!.absolutePath
+                        view.setImageBitmap(android.graphics.BitmapFactory.decodeFile(localFile!!.absolutePath))
+                    }
+                }
+            )
         }
     }
 }
@@ -928,16 +1050,27 @@ fun ConversationScreen(
                                 ).padding(horizontal = 13.dp, vertical = 9.dp)
                         ) {
                             val media = message.optJSONObject("media")
-                            if (message.optString("type") == "audio" && media != null) {
-                                VoiceMessageBubble(
-                                    token = token,
-                                    mediaUrl = media.optString("url")
-                                )
-                            } else {
-                                Text(
-                                    message.optString("text", ""),
-                                    color = RevOxColors.Primary, fontSize = 14.sp
-                                )
+                            when {
+                                media != null && message.optString("type") == "audio" -> {
+                                    VoiceMessageBubble(
+                                        token = token,
+                                        mediaUrl = media.optString("url")
+                                    )
+                                }
+                                media != null && message.optString("type") in listOf("image", "video") -> {
+                                    MediaMessageBubble(
+                                        token = token,
+                                        mediaUrl = media.optString("url"),
+                                        isVideo = message.optString("type") == "video"
+                                    )
+                                }
+                                message.optString("text").isNotBlank() -> {
+                                    Text(
+                                        message.optString("text"),
+                                        color = RevOxColors.Primary,
+                                        fontSize = 14.sp
+                                    )
+                                }
                             }
                             if (mine) {
                                 ReadReceipt(
@@ -1038,6 +1171,8 @@ fun ConversationScreen(
     }
 }
 
+private val sendingChats = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
 private fun sendCurrentMessage(
     scope: kotlinx.coroutines.CoroutineScope,
     token: String,
@@ -1047,7 +1182,8 @@ private fun sendCurrentMessage(
     onError: (String) -> Unit
 ) {
     val text = draft.trim()
-    if (text.isBlank()) return
+    if (text.isBlank() || !sendingChats.add(chatId)) return
+
     scope.launch {
         try {
             val result = NativeApi.sendMessage(token, chatId, text)
@@ -1058,6 +1194,8 @@ private fun sendCurrentMessage(
             onSuccess(message)
         } catch (e: Exception) {
             onError(e.message ?: "Не удалось отправить сообщение")
+        } finally {
+            sendingChats.remove(chatId)
         }
     }
 }

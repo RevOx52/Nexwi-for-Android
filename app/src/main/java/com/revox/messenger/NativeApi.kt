@@ -330,6 +330,86 @@ object NativeApi {
         request("/api/calls/ice-servers", authToken = token)
             .optJSONArray("iceServers") ?: JSONArray()
 
+
+    suspend fun sendMedia(
+        context: Context,
+        token: String,
+        chatId: Int,
+        uri: android.net.Uri
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val extension = when (mime.lowercase()) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "video/mp4" -> "mp4"
+            "video/quicktime" -> "mov"
+            "video/3gpp" -> "3gp"
+            else -> if (mime.startsWith("video/")) "mp4" else "bin"
+        }
+        val filename = "nexwi_media_${System.currentTimeMillis()}.$extension"
+        val boundary = "NEXWI-${System.currentTimeMillis()}"
+        val connection = URL("$BASE/api/media/send")
+            .openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 30000
+            connection.readTimeout = 90000
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty(
+                "Content-Type", "multipart/form-data; boundary=$boundary"
+            )
+
+            DataOutputStream(connection.outputStream).use { out ->
+                out.writeBytes("--$boundary\r
+")
+                out.writeBytes(
+                    "Content-Disposition: form-data; name=\"chatId\"\r
+\r
+"
+                )
+                out.writeBytes("$chatId\r
+")
+                out.writeBytes("--$boundary\r
+")
+                out.writeBytes(
+                    "Content-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r
+"
+                )
+                out.writeBytes("Content-Type: $mime\r
+\r
+")
+                val input = resolver.openInputStream(uri)
+                    ?: throw Exception("Не удалось открыть выбранный файл")
+                input.use { stream -> stream.copyTo(out) }
+                out.writeBytes("\r
+--$boundary--\r
+")
+                out.flush()
+            }
+
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream
+                         else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = JSONObject(body.ifBlank { "{}" })
+            if (code !in 200..299 || !json.optBoolean("success", false)) {
+                throw Exception(
+                    json.optString("message").ifBlank {
+                        "Не удалось отправить файл ($code)"
+                    }
+                )
+            }
+            json
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     suspend fun sendVoice(token: String, chatId: Int, file: File): JSONObject =
         withContext(Dispatchers.IO) {
             val boundary = "RevOx-${System.currentTimeMillis()}"

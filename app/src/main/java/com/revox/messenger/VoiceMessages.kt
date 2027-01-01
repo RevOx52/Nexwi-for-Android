@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.clickable
@@ -83,6 +84,34 @@ fun VoiceComposer(
     }
 
     val waveform = remember { mutableStateListOf<Float>() }
+
+
+    var mediaUploading by remember { mutableStateOf(false) }
+    val nexwiMediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { selectedUri ->
+        if (selectedUri != null && !mediaUploading) {
+            scope.launch {
+                mediaUploading = true
+                try {
+                    val response = NativeApi.sendMedia(
+                        context = context,
+                        token = token,
+                        chatId = chatId,
+                        uri = selectedUri
+                    )
+                    val message = response.optJSONObject("message")
+                        ?: throw Exception("Сервер не вернул отправленное вложение")
+                    message.put("is_read", false)
+                    onVoiceSent(message)
+                } catch (e: Exception) {
+                    onError(e.message ?: "Не удалось отправить фото или видео")
+                } finally {
+                    mediaUploading = false
+                }
+            }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -284,28 +313,47 @@ fun VoiceComposer(
             }
         } else if (recording) {
             Text(
-                if (locked) "Запись ${voiceTime(elapsed)}" else "● ${voiceTime(elapsed)}",
-                color = RevOxColors.Accent,
+                "Запись · ${voiceTime(elapsed)}",
+                color = RevOxColors.Error,
                 fontSize = 12.sp
             )
             Spacer(Modifier.width(8.dp))
             Waveform(waveform.toList(), Modifier.weight(1f).height(34.dp))
-            if (locked) {
-                TextButton(onClick = { cancelRecording() }) {
-                    Text("Отмена", color = RevOxColors.Error)
-                }
-                Button(onClick = { finishRecording() }) {
-                    Text("Готово")
-                }
-            } else {
-                Text(
-                    "Отпусти",
-                    color = RevOxColors.Secondary,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
+            TextButton(
+                onClick = { cancelRecording() },
+                enabled = !uploading
+            ) {
+                Text("Отмена", color = RevOxColors.Error)
+            }
+            Button(
+                onClick = { finishRecording() },
+                enabled = !uploading
+            ) {
+                Text("Готово")
             }
         } else {
+
+            IconButton(
+                enabled = !uploading && !mediaUploading,
+                onClick = {
+                    nexwiMediaPicker.launch(arrayOf("image/*", "video/*"))
+                }
+            ) {
+                if (mediaUploading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(19.dp),
+                        strokeWidth = 2.dp,
+                        color = RevOxColors.Accent
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = "Выбрать фото или видео",
+                        tint = RevOxColors.Accent
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChange,
@@ -333,7 +381,10 @@ fun VoiceComposer(
                 Box(
                     Modifier
                         .size(46.dp)
-                        .background(RevOxColors.Accent, CircleShape)
+                        .background(
+                            if (recording) RevOxColors.Error else RevOxColors.Accent,
+                            CircleShape
+                        )
                         .clickable(enabled = !uploading) {
                             onSendText()
                         },
@@ -350,44 +401,14 @@ fun VoiceComposer(
                 Box(
                     Modifier.size(46.dp)
                         .background(RevOxColors.Accent, CircleShape)
-                        .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val longPress = awaitLongPressOrCancellation(down.id)
-                            if (longPress != null) {
-                                startRecording()
-                                var didLock = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull {
-                                        it.id == down.id
-                                    } ?: break
-
-                                    val dx = change.position.x - down.position.x
-                                    val dy = change.position.y - down.position.y
-
-                                    if (!didLock && dy < -85.dp.toPx()) {
-                                        didLock = true
-                                        locked = true
-                                    }
-                                    if (dx < -110.dp.toPx()) {
-                                        cancelRecording()
-                                        break
-                                    }
-                                    if (!change.pressed) {
-                                        if (!didLock) finishRecording()
-                                        break
-                                    }
-                                    change.consume()
-                                }
-                            }
-                        }
-                    },
+                        .clickable(enabled = !uploading) {
+                            if (recording) finishRecording() else startRecording()
+                        },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Filled.Mic,
-                    contentDescription = "Запись голосового сообщения",
+                    if (recording) Icons.Filled.Pause else Icons.Filled.Mic,
+                    contentDescription = if (recording) "Остановить запись" else "Начать запись",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(22.dp)
                 )
