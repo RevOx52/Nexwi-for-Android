@@ -346,52 +346,98 @@ fun ActiveCallScreen(
     onSwitchCamera: () -> Unit,
     onEndCall: () -> Unit
 ) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF08090B))) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF08090B))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         if (isVideo) {
             Column(
-                Modifier.fillMaxSize().padding(22.dp),
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(34.dp))
+                Spacer(Modifier.height(8.dp))
+
                 Box(
-                    Modifier.fillMaxWidth().weight(1f)
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
                         .clip(RoundedCornerShape(28.dp))
                         .background(Color(0xFF17191D))
-                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(28.dp)),
+                        .border(
+                            1.dp,
+                            Color(0x22FFFFFF),
+                            RoundedCornerShape(28.dp)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CallAvatar(name, 92)
                         Spacer(Modifier.height(16.dp))
-                        Text("Видео собеседника", color = Color.White, fontSize = 14.sp)
-                        Text(status, color = Color(0xFFAAAAAA), fontSize = 12.sp)
+                        Text(
+                            "Видео собеседника",
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            status,
+                            color = Color(0xFFAAAAAA),
+                            fontSize = 12.sp
+                        )
                     }
+
                     Box(
-                        Modifier.align(Alignment.TopEnd).padding(12.dp)
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
                             .size(width = 104.dp, height = 148.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0xFF292C32))
-                            .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(18.dp)),
+                            .border(
+                                1.dp,
+                                Color(0x44FFFFFF),
+                                RoundedCornerShape(18.dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text("Вы", color = Color.White, fontSize = 12.sp)
                     }
                 }
-                Spacer(Modifier.height(18.dp))
-                Text(name, color = Color.White, fontSize = 21.sp,
-                    fontWeight = FontWeight.SemiBold)
-                Text("$status · $duration", color = Color(0xFFAAAAAA), fontSize = 12.sp)
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    name,
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "$status · $duration",
+                    color = Color(0xFFAAAAAA),
+                    fontSize = 12.sp
+                )
             }
         } else {
             Column(
-                Modifier.fillMaxSize().padding(24.dp),
+                Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 CallAvatar(name, 112)
                 Spacer(Modifier.height(25.dp))
-                Text(name, color = Color.White, fontSize = 25.sp,
-                    fontWeight = FontWeight.SemiBold)
+                Text(
+                    name,
+                    color = Color.White,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(status, color = Color(0xFFAAAAAA), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
@@ -400,22 +446,35 @@ fun ActiveCallScreen(
         }
 
         Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 38.dp),
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             CallControl(
                 if (microphoneEnabled) "mic" else "mic-off",
-                "Микрофон", microphoneEnabled, onMicrophoneToggle
+                "Микрофон",
+                microphoneEnabled,
+                onMicrophoneToggle
             )
+
             if (isVideo) {
                 CallControl(
                     if (cameraEnabled) "video" else "video-off",
-                    "Камера", cameraEnabled, onCameraToggle
+                    "Камера",
+                    cameraEnabled,
+                    onCameraToggle
                 )
-                CallControl("switch", "Сменить", true, onSwitchCamera)
+                CallControl(
+                    "switch",
+                    "Сменить",
+                    true,
+                    onSwitchCamera
+                )
             }
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Surface(
                     onClick = onEndCall,
@@ -424,16 +483,23 @@ fun ActiveCallScreen(
                     color = CallRed
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        RevOxIcon("end", Modifier.size(28.dp), Color.White)
+                        RevOxIcon(
+                            "end",
+                            Modifier.size(28.dp),
+                            Color.White
+                        )
                     }
                 }
                 Spacer(Modifier.height(7.dp))
-                Text("Завершить", color = Color.White, fontSize = 10.sp)
+                Text(
+                    "Завершить",
+                    color = Color.White,
+                    fontSize = 10.sp
+                )
             }
         }
     }
 }
-
 @Composable
 private fun CallAvatar(name: String, size: Int) {
     Box(
@@ -443,7 +509,7 @@ private fun CallAvatar(name: String, size: Int) {
         contentAlignment = Alignment.Center
     ) {
         Text(
-            name.trim().take(1).uppercase().ifBlank { "R" },
+            name.trim().take(1).uppercase().ifBlank { "N" },
             color = Color.White,
             fontSize = (size / 2.5).sp,
             fontWeight = FontWeight.Medium

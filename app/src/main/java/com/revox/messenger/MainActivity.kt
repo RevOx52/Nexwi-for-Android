@@ -50,9 +50,14 @@ import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.alpha
 
 private enum class Page {
     AUTH, CHATS, CONTACTS, CHAT, CALLS, PROFILE, SETTINGS, SESSIONS
@@ -158,6 +163,12 @@ private fun RevOxApp(
 ) {
     var page by remember { mutableStateOf(Page.AUTH) }
     val backStack = remember { mutableStateListOf<Page>() }
+    var showNexwiSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        while (!MainActivity.startupComplete) kotlinx.coroutines.delay(40)
+        kotlinx.coroutines.delay(1450)
+        showNexwiSplash = false
+    }
 
     fun navigateTo(destination: Page) {
         if (page != destination) {
@@ -948,6 +959,52 @@ private fun RevOxApp(
                 )
                 .padding(horizontal = 20.dp)
         )
+
+        if (showNexwiSplash) {
+            NexwiAnimatedSplash(Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun NexwiAnimatedSplash(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "nexwi_splash")
+    val pulse by transition.animateFloat(
+        initialValue = 0.88f, targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850), repeatMode = RepeatMode.Reverse
+        ), label = "nexwi_splash_pulse"
+    )
+    val glow by transition.animateFloat(
+        initialValue = 0.18f, targetValue = 0.48f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850), repeatMode = RepeatMode.Reverse
+        ), label = "nexwi_splash_glow"
+    )
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    Box(
+        modifier = modifier.background(Color(0xFF080A0D)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(104.dp).scale(pulse)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(Color(0xFF171D25))
+                    .border(1.dp, Color(0xFF6D9BCB).copy(alpha = glow), RoundedCornerShape(32.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("N", color = Color(0xFFEAF2FA), fontSize = 58.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(24.dp))
+            Text("NEXWI", color = Color(0xFFF2F5F8), fontSize = 25.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = 5.sp,
+                modifier = Modifier.alpha(if (visible) 1f else 0f))
+            Spacer(Modifier.height(9.dp))
+            Text("MESSENGER", color = Color(0xFF8794A3), fontSize = 10.sp,
+                letterSpacing = 3.sp, modifier = Modifier.alpha(if (visible) 1f else 0f))
+        }
     }
 }
 

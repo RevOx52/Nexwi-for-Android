@@ -282,7 +282,9 @@ object NativeCallManager {
 
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager?.isSpeakerphoneOn = true
+        // По умолчанию аудиовызов идёт через разговорный динамик.
+        // Для видео пользователь сможет включить громкую связь отдельным контролом.
+        audioManager?.isSpeakerphoneOn = false
     }
 
     private suspend fun createPeerConnection(context: Context, token: String) {
