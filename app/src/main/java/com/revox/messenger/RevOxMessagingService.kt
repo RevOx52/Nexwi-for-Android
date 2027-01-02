@@ -273,13 +273,7 @@ class RevOxMessagingService : FirebaseMessagingService() {
             .setAutoCancel(false)
             .setTimeoutAfter(45000L)
             .setVibrate(longArrayOf(0, 900, 500, 900, 500, 1400))
-            .setSound(
-                android.provider.Settings.System.DEFAULT_RINGTONE_URI,
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
+
             .build()
 
         try {
