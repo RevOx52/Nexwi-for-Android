@@ -54,5 +54,9 @@
                 <action android:name="com.revox.messenger.ENABLE_BATTERY_SAVER" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name="com.revox.messenger.NotificationActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>
