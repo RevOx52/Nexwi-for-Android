@@ -198,45 +198,95 @@ class RevOxMessagingService : FirebaseMessagingService() {
     }
 
     private fun showCall(data: Map<String, String>) {
+        val callId = data["callId"].orEmpty()
+        if (callId.isBlank()) return
+
+        val chatId = data["chatId"].orEmpty()
+        val callerId = data["fromUserId"].orEmpty()
+        val callerName = data["fromUserName"]
+            ?.takeIf { it.isNotBlank() } ?: "Входящий звонок"
+        val isVideo = data["video"] == "true"
+
         val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("callId", data["callId"])
-            putExtra("chatId", data["chatId"])
-            putExtra("fromUserId", data["fromUserId"])
-            putExtra("fromUserName", data["fromUserName"])
-            putExtra("video", data["video"])
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra("callId", callId)
+            putExtra("chatId", chatId)
+            putExtra("fromUserId", callerId)
+            putExtra("fromUserName", callerName)
+            putExtra("video", isVideo.toString())
         }
+
         val pending = PendingIntent.getActivity(
-            this, 701, intent,
+            this,
+            701,
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val channel = "revox_calls"
-        if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(
-                    NotificationChannel(
-                        channel, "Входящие звонки",
-                        NotificationManager.IMPORTANCE_HIGH
-                    )
+
+        val channelId = "nexwi_incoming_calls_v2"
+        val manager = getSystemService(NotificationManager::class.java)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ringtoneUri = android.provider.Settings.System.DEFAULT_RINGTONE_URI
+                ?: android.media.RingtoneManager.getDefaultUri(
+                    android.media.RingtoneManager.TYPE_RINGTONE
                 )
+
+            val audioAttributes = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val channel = NotificationChannel(
+                channelId,
+                "Входящие звонки NEXWI",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Рингтон и уведомления о входящих аудио- и видеозвонках"
+                setSound(ringtoneUri, audioAttributes)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 900, 500, 900, 500, 1400)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+
+            manager.createNotificationChannel(channel)
         }
-        val title = data["fromUserName"] ?: "Входящий звонок"
-        val body = if (data["video"] == "true")
-            "Входящий видеозвонок" else "Входящий аудиозвонок"
-        val notification = NotificationCompat.Builder(this, channel)
+
+        val body = if (isVideo) {
+            "Входящий видеозвонок"
+        } else {
+            "Входящий аудиозвонок"
+        }
+
+        val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(applicationInfo.icon)
-            .setContentTitle(title)
+            .setContentTitle(callerName)
             .setContentText(body)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentIntent(pending)
-            .setAutoCancel(true)
+            .setFullScreenIntent(pending, !MainActivity.isForeground)
+            .setOngoing(true)
+            .setAutoCancel(false)
             .setTimeoutAfter(45000L)
+            .setVibrate(longArrayOf(0, 900, 500, 900, 500, 1400))
+            .setSound(
+                android.provider.Settings.System.DEFAULT_RINGTONE_URI,
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
             .build()
+
         try {
             NotificationManagerCompat.from(this).notify(701, notification)
         } catch (e: SecurityException) {
-            android.util.Log.w("NEXWI", "Call notification blocked", e)
+            android.util.Log.w("NEXWI", "Incoming call notification blocked", e)
         }
     }
+
 }

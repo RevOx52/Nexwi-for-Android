@@ -92,6 +92,23 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    fun setIncomingCallWindowMode(enabled: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(enabled)
+            setTurnScreenOn(enabled)
+        } else {
+            val flags =
+                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+
+            if (enabled) {
+                window.addFlags(flags)
+            } else {
+                window.clearFlags(flags)
+            }
+        }
+    }
+
     private fun readIncomingCall(intent: android.content.Intent?) {
         val callId = intent?.getStringExtra("callId").orEmpty()
         if (callId.isBlank()) return
@@ -306,6 +323,17 @@ private fun RevOxApp(
         MainActivity.pendingCallPayload?.let {
             incomingCall = JSONObject(it.toString())
             MainActivity.clearPendingCall()
+        }
+    }
+
+    LaunchedEffect(incomingCall) {
+        val activity = context as? MainActivity
+        activity?.setIncomingCallWindowMode(incomingCall != null)
+
+        if (incomingCall != null) {
+            androidx.core.app.NotificationManagerCompat
+                .from(context)
+                .cancel(701)
         }
     }
     var pendingIncomingCall by remember { mutableStateOf<JSONObject?>(null) }
